@@ -1,0 +1,75 @@
+import os
+import json
+import requests
+from dotenv import load_dotenv
+
+load_dotenv()
+
+API_KEY   = os.getenv("PUSH_API_KEY")
+BASE_URL  = "https://api.pushsecurity.com"
+APP_TYPE  = "AZURE"
+PAGE_SIZE = 500  # max allowed per request
+
+
+def get_azure_accounts() -> list[dict]:
+    """Fetch all accounts for the Azure platform, handling pagination."""
+    if not API_KEY:
+        raise ValueError("PUSH_API_KEY is not set in your .env file.")
+
+    headers    = {"x-api-key": API_KEY}
+    accounts   = []
+    next_token = None
+
+    while True:
+        params = {"appType": APP_TYPE, "limit": PAGE_SIZE}
+        if next_token:
+            params["nextToken"] = next_token
+
+        resp = requests.get(
+            f"{BASE_URL}/v1/accounts",
+            headers=headers,
+            params=params,
+            timeout=30,
+        )
+
+        if resp.status_code == 401:
+            raise PermissionError("Invalid API key – check your PUSH_API_KEY value.")
+        if resp.status_code == 429:
+            raise RuntimeError("Rate limit exceeded (429). Back off and retry.")
+        resp.raise_for_status()
+
+        data       = resp.json()
+        page       = data.get("result", [])
+        paging     = data.get("paging", {})
+        accounts.extend(page)
+
+        print(f"  Fetched {len(page)} accounts (total so far: {len(accounts)})")
+
+        if paging.get("moreResults") and paging.get("nextToken"):
+            next_token = paging["nextToken"]
+        else:
+            break
+
+    return accounts
+
+
+OUTPUT_FILE = "azure_accounts.json"
+
+
+def main():
+    print(f"Fetching all accounts for platform: {APP_TYPE}\n")
+    try:
+        accounts = get_azure_accounts()
+    except (ValueError, PermissionError, RuntimeError) as e:
+        print(f"Error: {e}")
+        return
+
+    print(f"\nTotal Azure accounts found: {len(accounts)}")
+
+    with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
+        json.dump(accounts, f, indent=2)
+    print(f"Results saved to {OUTPUT_FILE}")
+
+
+if __name__ == "__main__":
+    main()
